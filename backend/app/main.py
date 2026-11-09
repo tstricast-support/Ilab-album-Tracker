@@ -3320,7 +3320,7 @@ class PhotographerCreate(BaseModel):
 
 
 @app.get("/api/photographers", response_model=List[PhotographerOut],
-         dependencies=[Depends(require_roles("ENTRY", "ADMIN", "SUPERVISOR"))])
+         dependencies=[Depends(require_roles("ENTRY", "PRINTING", "ADMIN", "SUPERVISOR"))])
 def list_photographers(db: Session = Depends(get_db)):
     return db.query(Photographer).order_by(Photographer.name).all()
 

@@ -8242,6 +8242,7 @@ const customerSuggestions = photographers.map((p) => p.name);
         accent="var(--amber)"
         topRightPrimary={
           <>
+          {ROLE !== "PRINTING" && (
             <button
               onClick={() => navigate("/manage")}
               style={{
@@ -8261,6 +8262,7 @@ const customerSuggestions = photographers.map((p) => p.name);
             >
               <Users size={14} /> Manage
             </button>
+          )}
             <button
               onClick={() => setShowDayPlan(true)}
               style={{
@@ -8620,7 +8622,7 @@ const customerSuggestions = photographers.map((p) => p.name);
                                 fontWeight: 700,
                               }}
                             >
-                              💰{job.payment_by}
+                              {job.payment_by}
                             </span>
                           )}
                           {job.edit_logs?.length > 0 && (
