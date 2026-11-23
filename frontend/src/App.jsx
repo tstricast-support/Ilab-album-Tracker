@@ -4253,6 +4253,381 @@ function DeptCompletedDropdown({
   );
 }
 
+// ── Queue jobs dropdown (click the "JOBS IN QUEUE" box) ──────────────
+function QueueJobsDropdown({ queue, accent, dept, addToast }) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [viewJob, setViewJob] = useState(null);
+  const wrapRef = useRef(null);
+  const isMobile = useIsMobile();
+
+  const FIELD = {
+    PRINTING: "status_printing",
+    LAMINATING: "status_laminating",
+    LASER_CUTTING: "status_laser_cutting",
+    BINDING: "status_binding",
+  }[dept];
+
+  useEffect(() => {
+    function handler(e) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target))
+        setOpen(false);
+    }
+    if (open) document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [open]);
+
+  const filtered = queue.filter((j) => matchesSearch(j, search));
+  const running = queue.filter((j) => j[FIELD] === "IN_PROGRESS").length;
+  const waiting = queue.length - running;
+
+  return (
+    <div
+      ref={wrapRef}
+      style={{ position: "relative", width: isMobile ? "auto" : "auto" }}
+    >
+      {/* Trigger - same look as before, now clickable */}
+      <div
+        onClick={() => setOpen((o) => !o)}
+        role="button"
+        title="Click to see jobs in queue"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: isMobile ? 4 : 10,
+          background: "var(--bg2)",
+          border: `1px solid ${open ? accent : "var(--border)"}`,
+          borderRadius: 8,
+          padding: isMobile ? "3px 8px" : "2px 10px 2px 8px",
+          minWidth: 0,
+          cursor: "pointer",
+        }}
+      >
+        <span
+          className="r-station-queue-num"
+          style={{
+            fontFamily: "var(--fd)",
+            fontSize: isMobile ? 18 : 50,
+            fontWeight: 900,
+            lineHeight: 1,
+            color: queue.length > 0 ? "var(--green)" : "var(--text-dim)",
+            display: "inline-block",
+            textAlign: "right",
+          }}
+        >
+          {queue.length}
+        </span>
+        <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+          <span
+            style={{
+              fontSize: isMobile ? 8 : 12,
+              fontWeight: 800,
+              color: "var(--text-pri)",
+              textTransform: "uppercase",
+              letterSpacing: ".08em",
+              lineHeight: 1,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {queue.length !== 1 ? "JOBS" : "JOB"}
+          </span>
+          <span
+            style={{
+              fontSize: isMobile ? 7 : 10,
+              fontWeight: 600,
+              color: "var(--text-pri)",
+              textTransform: "uppercase",
+              letterSpacing: ".08em",
+              lineHeight: 1,
+              whiteSpace: "nowrap",
+            }}
+          >
+            IN QUEUE
+          </span>
+        </div>
+        <ChevronDown
+          size={14}
+          style={{
+            color: "var(--text-pri)",
+            transition: "transform .2s ease",
+            transform: open ? "rotate(180deg)" : "rotate(0deg)",
+          }}
+        />
+      </div>
+
+      {/* Expanded panel */}
+      {open && (
+        <div
+          className="si"
+          style={{
+            position: isMobile ? "fixed" : "absolute",
+            top: isMobile ? 70 : "calc(100% + 8px)",
+            left: isMobile ? "3vw" : 0,
+            right: isMobile ? "3vw" : "auto",
+            zIndex: 500,
+            width: isMobile ? "94vw" : 400,
+            maxWidth: "94vw",
+            background: "var(--bg1)",
+            border: `1px solid ${accent}`,
+            borderRadius: 10,
+            boxShadow: "0 8px 30px rgba(0,0,0,.6)",
+            padding: 12,
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+            maxHeight: "80vh",
+            overflowY: "auto",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+            }}
+          >
+            <span
+              style={{
+                fontSize: 13,
+                fontWeight: 800,
+                color: "var(--text-pri)",
+              }}
+            >
+              Jobs in Queue ({queue.length})
+            </span>
+            <div style={{ display: "flex", gap: 6 }}>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  padding: "2px 8px",
+                  borderRadius: 20,
+                  background: "var(--bg3)",
+                  color: "#0b51f5",
+                  border: "1px solid var(--border)",
+                }}
+              >
+                Running {running}
+              </span>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  padding: "2px 8px",
+                  borderRadius: 20,
+                  background: "var(--bg3)",
+                  color: "var(--text-sec)",
+                  border: "1px solid var(--border)",
+                }}
+              >
+                Waiting {waiting}
+              </span>
+            </div>
+          </div>
+
+          <SearchBar
+            value={search}
+            onChange={setSearch}
+            placeholder="Job No / Studio / Couple…"
+          />
+
+          {filtered.length === 0 && (
+            <div
+              style={{
+                textAlign: "center",
+                padding: "20px 0",
+                color: "var(--text-dim)",
+                fontSize: 12,
+                letterSpacing: ".06em",
+              }}
+            >
+              {search ? "NO MATCHING JOBS" : "✓ QUEUE CLEAR"}
+            </div>
+          )}
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {filtered.map((job, idx) => {
+              const isRunning = job[FIELD] === "IN_PROGRESS";
+              const delayed = job.logs?.some(
+                (l) => l.department === dept && l.is_delayed && !l.exited_at,
+              );
+              const days = Math.ceil(
+                (new Date(job.dele_date) - new Date()) / 86400000,
+              );
+              return (
+                <button
+                  key={job.id}
+                  onClick={() => setViewJob(job)}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    width: "100%",
+                    background: "var(--bg2)",
+                    border: "1px solid var(--border)",
+                    borderLeft: `4px solid ${
+                      delayed
+                        ? "var(--red)"
+                        : job.priority === "URGENT"
+                          ? "var(--red)"
+                          : isRunning
+                            ? "#f59e0b"
+                            : accent
+                    }`,
+                    borderRadius: 6,
+                    padding: "8px 10px",
+                    textAlign: "left",
+                    cursor: "pointer",
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: "var(--text-dim)",
+                      minWidth: 18,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {idx + 1}.
+                  </span>
+                  <span
+                    style={{
+                      fontFamily: "var(--fm)",
+                      fontSize: 13,
+                      fontWeight: 800,
+                      color: "var(--amber)",
+                      minWidth: 56,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {job.job_no}
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: "var(--text-pri)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {job.customer}
+                    </div>
+                    {job.couple_name && (
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "var(--text-sec)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {job.couple_name}
+                      </div>
+                    )}
+                    <div
+                      style={{
+                        fontSize: 10,
+                        marginTop: 2,
+                        fontWeight: 700,
+                        color:
+                          days < 2
+                            ? "var(--red)"
+                            : days < 5
+                              ? "var(--amber)"
+                              : "var(--text-dim)",
+                      }}
+                    >
+                      Delivery{" "}
+                      {new Date(job.dele_date).toLocaleDateString("en-GB", {
+                        day: "2-digit",
+                        month: "short",
+                      })}
+                      {days < 0
+                        ? ` · ${Math.abs(days)}d overdue`
+                        : days === 0
+                          ? " · Today!"
+                          : days === 1
+                            ? " · Tomorrow"
+                            : ` · ${days}d`}
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "flex-end",
+                      gap: 3,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {job.priority === "URGENT" && (
+                      <span
+                        style={{
+                          fontSize: 9,
+                          fontWeight: 800,
+                          padding: "1px 6px",
+                          borderRadius: 3,
+                          background: "var(--red)",
+                          color: "#000",
+                        }}
+                      >
+                        URGENT
+                      </span>
+                    )}
+                    {delayed && (
+                      <span
+                        className="blink"
+                        style={{
+                          fontSize: 9,
+                          fontWeight: 800,
+                          padding: "1px 6px",
+                          borderRadius: 3,
+                          background: "var(--danger-bg)",
+                          color: "var(--red)",
+                          border: "1px solid var(--red)",
+                        }}
+                      >
+                        LATE
+                      </span>
+                    )}
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 800,
+                        padding: "2px 8px",
+                        borderRadius: 20,
+                        background: isRunning ? "#f59e0b22" : "var(--bg3)",
+                        color: isRunning ? "#f59e0b" : "var(--text-sec)",
+                        border: `1px solid ${isRunning ? "#f59e0b55" : "var(--border)"}`,
+                      }}
+                    >
+                      {isRunning ? "RUNNING" : "WAITING"}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {viewJob && (
+        <JobCardViewModal
+          job={viewJob}
+          onClose={() => setViewJob(null)}
+          addToast={addToast}
+        />
+      )}
+    </div>
+  );
+}
+
 function useLowStockBlink() {
   const [low, setLow] = useState(false);
   const enabled = ROLE === "PRINTING" || IS_ADMIN;
@@ -12003,62 +12378,13 @@ function StationPage({ deptKey }) {
               justifyContent: isMobile ? "flex-end" : "flex-start",
             }}
           >
-            {/* Queue count */}
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: isMobile ? 4 : 10,
-                background: "var(--bg2)",
-                border: "1px solid var(--border)",
-                borderRadius: 8,
-                padding: isMobile ? "3px 8px" : "2px 10px 2px 8px",
-                minWidth: 0,
-              }}
-            >
-              <span
-                className="r-station-queue-num"
-                style={{
-                  fontFamily: "var(--fd)",
-                  fontSize: isMobile ? 18 : 50,
-                  fontWeight: 900,
-                  lineHeight: 1,
-                  color: queue.length > 0 ? "var(--green)" : "var(--text-dim)",
-                  display: "inline-block",
-                  textAlign: "right",
-                }}
-              >
-                {queue.length}
-              </span>
-              <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                <span
-                  style={{
-                    fontSize: isMobile ? 8 : 12,
-                    fontWeight: 800,
-                    color: "var(--text-pri)",
-                    textTransform: "uppercase",
-                    letterSpacing: ".08em",
-                    lineHeight: 1,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {queue.length !== 1 ? "JOBS" : "JOB"}
-                </span>
-                <span
-                  style={{
-                    fontSize: isMobile ? 7 : 10,
-                    fontWeight: 600,
-                    color: "var(--text-pri)",
-                    textTransform: "uppercase",
-                    letterSpacing: ".08em",
-                    lineHeight: 1,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  IN QUEUE
-                </span>
-              </div>
-            </div>
+            {/* Queue count - click to see the list of jobs */}
+            <QueueJobsDropdown
+              queue={queue}
+              accent={cfg.accent}
+              dept={cfg.dept}
+              addToast={add}
+            />
 
             {/* Daily Done — click to open the done panel */}
             <DeptCompletedDropdown
