@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, func, desc
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from ..models import JobCard, DepartmentLog, DepartmentEnum, get_db
 from ..schemas import JobCardOut, _out
@@ -114,3 +115,98 @@ def dates_with_completions(
         day_counts[day_key] = day_counts.get(day_key, 0) + r.cnt
 
     return day_counts
+
+# ── Customer monthly report ───────────────────────────────────────────
+def _month_range(year: int, month: int):
+    start = datetime(year, month, 1) - TZ_OFFSET
+    end = (
+        datetime(year + 1, 1, 1) if month == 12 else datetime(year, month + 1, 1)
+    ) - TZ_OFFSET
+    return start, end
+
+
+@router.get("/customers")
+def history_customers(db: Session = Depends(get_db)):
+    """All customer names ever used (for the search suggestions)."""
+    rows = db.query(JobCard.customer).distinct().all()
+    names = sorted({r[0].strip() for r in rows if r[0] and r[0].strip()})
+    return {"names": names}
+
+
+@router.get("/customer-month")
+def customer_month(
+    customer: str = Query(..., min_length=1),
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    basis: str = Query("PRINTED", description="PRINTED / ENTERED / COMPLETED"),
+    exact: bool = Query(False, description="exact name match instead of 'contains'"),
+    db: Session = Depends(get_db),
+):
+    start, end = _month_range(year, month)
+    basis = basis.strip().upper()
+    term = customer.strip()
+
+    if basis == "PRINTED":                      # date the printing stage finished
+        date_col = DepartmentLog.exited_at
+        q = (
+            db.query(JobCard, date_col)
+            .join(DepartmentLog, DepartmentLog.job_id == JobCard.id)
+            .filter(
+                DepartmentLog.department == DepartmentEnum.PRINTING,
+                date_col.isnot(None),
+            )
+        )
+    elif basis == "ENTERED":                    # date the job card was created
+        date_col = JobCard.created_at
+        q = db.query(JobCard, date_col)
+    elif basis == "COMPLETED":                  # date the whole job finished
+        date_col = JobCard.completed_at
+        q = db.query(JobCard, date_col).filter(JobCard.is_fully_completed == True)  # noqa
+    else:
+        raise HTTPException(400, "basis must be PRINTED, ENTERED or COMPLETED")
+
+    q = q.filter(date_col >= start, date_col < end)
+
+    if exact:
+        q = q.filter(func.lower(func.trim(JobCard.customer)) == term.lower())
+    else:
+        q = q.filter(JobCard.customer.ilike(f"%{term}%"))
+
+    rows = q.order_by(desc(date_col)).all()
+
+    seen, items = set(), []
+    by_type = {"NORMAL": 0, "STORY": 0, "REBIND": 0}
+    by_customer: dict[str, int] = {}
+
+    for job, dt in rows:
+        if job.id in seen:          # a job can never be counted twice
+            continue
+        seen.add(job.id)
+        at = job.album_type if job.album_type in ("STORY", "REBIND") else "NORMAL"
+        by_type[at] += 1
+        by_customer[job.customer] = by_customer.get(job.customer, 0) + 1
+        items.append({
+            "id": job.id,
+            "date": dt.isoformat() if dt else None,
+            "job_no": job.job_no,
+            "customer": job.customer,
+            "couple_name": job.couple_name,
+            "album_type": at,
+            "print_size": job.print_size,
+            "print_pages": job.print_pages,
+        })
+
+    return {
+        "customer": term,
+        "year": year,
+        "month": month,
+        "basis": basis,
+        "total": len(items),
+        "total_excl_rebind": len(items) - by_type["REBIND"],
+        "by_type": by_type,
+        "by_customer": [
+            {"customer": k, "count": v}
+            for k, v in sorted(by_customer.items(), key=lambda x: -x[1])
+        ],
+        "items": items,
+    }

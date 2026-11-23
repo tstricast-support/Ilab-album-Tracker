@@ -355,6 +355,14 @@ const api = {
 
   track: (jobNo) => apiFetch(`/api/track/${encodeURIComponent(jobNo)}`),
 
+  historyCustomers: () => apiFetch(`/api/history/customers`),
+  customerMonth: (customer, ym, basis = "PRINTED", exact = false) => {
+    const [y, m] = ym.split("-");
+    return apiFetch(
+      `/api/history/customer-month?customer=${encodeURIComponent(customer)}&year=${y}&month=${+m}&basis=${basis}&exact=${exact}`,
+    );
+  },
+
   adminSearchJob: (q) =>
     apiFetch(`/api/jobs/search?q=${encodeURIComponent(q)}`),
   adminJobTimeline: (jobId) => apiFetch(`/api/admin/jobs/${jobId}/timeline`),
@@ -21465,12 +21473,369 @@ function HistoryList({
   );
 }
 
+// ── Customer monthly report (inside History page) ────────────────────
+function CustomerMonthReport({ addToast }) {
+  const isMobile = useIsMobile();
+  const accent = "var(--cyan)";
+  const [names, setNames] = useState([]);
+  const [customer, setCustomer] = useState("");
+  const [ym, setYm] = useState(() => slDateStr(new Date()).slice(0, 7));
+  const [basis, setBasis] = useState("PRINTED");
+  const [exact, setExact] = useState(false);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [viewJob, setViewJob] = useState(null);
+
+  useEffect(() => {
+    api
+      .historyCustomers()
+      .then((d) => setNames(d.names || []))
+      .catch(() => {});
+  }, []);
+
+  async function run(e) {
+    e?.preventDefault();
+    if (!customer.trim() || !ym) return;
+    setLoading(true);
+    try {
+      setData(await api.customerMonth(customer.trim(), ym, basis, exact));
+    } catch (err) {
+      addToast?.(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function openJob(id) {
+    try {
+      setViewJob(await api.getJob(id));
+    } catch (err) {
+      addToast?.(err.message, "error");
+    }
+  }
+
+  const fmtD = (iso) =>
+    iso
+      ? parseUTC(iso).toLocaleDateString("en-US", {
+          month: "2-digit",
+          day: "2-digit",
+          year: "numeric",
+          timeZone: SL_TZ,
+        })
+      : "—";
+
+  const monthTitle = ym
+    ? new Date(ym + "-01T00:00:00").toLocaleDateString("en-GB", {
+        month: "long",
+        year: "numeric",
+      })
+    : "";
+
+  const BASIS = [
+    ["PRINTED", "Printed date"],
+    ["ENTERED", "Entered date"],
+    ["COMPLETED", "Completed date"],
+  ];
+  const TYPE_COLORS = { NORMAL: "#16a34a", STORY: "#7c3aed", REBIND: "#0ea5e9" };
+
+  const th = {
+    textAlign: "left",
+    padding: "8px 10px",
+    fontSize: 11,
+    letterSpacing: ".08em",
+    textTransform: "uppercase",
+    color: "var(--text-dim)",
+    borderBottom: "1px solid var(--border)",
+    borderRight: "1px solid var(--border)",
+    whiteSpace: "nowrap",
+  };
+  const td = {
+    padding: "8px 10px",
+    fontSize: 13,
+    fontWeight: 700,
+    color: "var(--text-pri)",
+    borderRight: "1px solid var(--border)",
+    whiteSpace: "nowrap",
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <Sec title="Customer Monthly Report" accent="var(--cyan)">
+        <form
+          onSubmit={run}
+          style={{ display: "flex", flexDirection: "column", gap: 12 }}
+        >
+          <div className="r-grid-3">
+            <div>
+              <label>Customer / Studio *</label>
+              <input
+                list="hist-customer-list"
+                value={customer}
+                onChange={(e) => setCustomer(e.target.value)}
+                placeholder="e.g. YASITH WIJESURIYA"
+              />
+              <datalist id="hist-customer-list">
+                {names.map((n) => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label>Month *</label>
+              <input
+                type="month"
+                value={ym}
+                max={slDateStr(new Date()).slice(0, 7)}
+                onChange={(e) => setYm(e.target.value)}
+              />
+            </div>
+            <div>
+              <label>Count by</label>
+              <select value={basis} onChange={(e) => setBasis(e.target.value)}>
+                {BASIS.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              fontSize: 12,
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={exact}
+              onChange={(e) => setExact(e.target.checked)}
+              style={{ width: 16, height: 16, margin: 0 }}
+            />
+            Exact name match only (untick to find all names that contain the
+            text)
+          </label>
+
+          <button
+            type="submit"
+            disabled={loading || !customer.trim()}
+            style={{
+              padding: "12px 0",
+              background:
+                loading || !customer.trim() ? "var(--bg3)" : "var(--cyan)",
+              color: loading || !customer.trim() ? "var(--text-dim)" : "#000",
+              borderRadius: 8,
+              fontWeight: 800,
+              fontSize: 15,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 8,
+            }}
+          >
+            <Search size={16} /> {loading ? "Searching…" : "Show Report"}
+          </button>
+        </form>
+      </Sec>
+
+      {data && (
+        <>
+          {/* Summary */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(4, 1fr)",
+              gap: 10,
+            }}
+          >
+            <div
+              style={{
+                background: "var(--bg2)",
+                border: "1px solid var(--border)",
+                borderTop: `3px solid ${accent}`,
+                borderRadius: 8,
+                padding: "12px 14px",
+                gridColumn: isMobile ? "1 / -1" : "auto",
+              }}
+            >
+              <div style={{ fontSize: 10, color: "var(--text-dim)", letterSpacing: ".08em" }}>
+                TOTAL · {monthTitle.toUpperCase()}
+              </div>
+              <div
+                style={{
+                  fontFamily: "var(--fd)",
+                  fontSize: 34,
+                  fontWeight: 900,
+                  color: "var(--cyan)",
+                  lineHeight: 1.1,
+                }}
+              >
+                {data.total}
+              </div>
+              <div style={{ fontSize: 11, color: "var(--text-dim)" }}>
+                {data.total_excl_rebind} without rebind
+              </div>
+            </div>
+            {Object.entries(data.by_type).map(([k, v]) => (
+              <div
+                key={k}
+                style={{
+                  background: "var(--bg2)",
+                  border: "1px solid var(--border)",
+                  borderTop: `3px solid ${TYPE_COLORS[k]}`,
+                  borderRadius: 8,
+                  padding: "12px 14px",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 10,
+                    color: TYPE_COLORS[k],
+                    fontWeight: 800,
+                    letterSpacing: ".08em",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  {ALBUM_TYPE_LABELS[k]}
+                </div>
+                <div
+                  style={{
+                    fontFamily: "var(--fd)",
+                    fontSize: 28,
+                    fontWeight: 900,
+                    color: "var(--text-pri)",
+                  }}
+                >
+                  {v}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* When the text matched more than one customer */}
+          {data.by_customer.length > 1 && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {data.by_customer.map((c) => (
+                <button
+                  key={c.customer}
+                  type="button"
+                  onClick={() => {
+                    setCustomer(c.customer);
+                    setExact(true);
+                    api
+                      .customerMonth(c.customer, ym, basis, true)
+                      .then(setData)
+                      .catch((err) => addToast?.(err.message, "error"));
+                  }}
+                  style={{
+                    padding: "5px 12px",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    borderRadius: 20,
+                    background: "var(--bg3)",
+                    color: "var(--text-pri)",
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  {c.customer} · {c.count}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Table (like the accounting list) */}
+          <div
+            style={{
+              background: "var(--bg2)",
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              overflowX: "auto",
+            }}
+          >
+            {data.items.length === 0 ? (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: "30px 0",
+                  color: "var(--text-dim)",
+                }}
+              >
+                No albums found for “{data.customer}” in {monthTitle}.
+              </div>
+            ) : (
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr>
+                    <th style={th}>Date</th>
+                    <th style={th}>Type</th>
+                    <th style={th}>Job No</th>
+                    <th style={th}>Customer</th>
+                    <th style={th}>Couple / Memo</th>
+                    <th style={{ ...th, borderRight: "none" }}>Size · Pages</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((it) => (
+                    <tr
+                      key={it.id}
+                      onClick={() => openJob(it.id)}
+                      style={{
+                        cursor: "pointer",
+                        borderBottom: "1px solid var(--border)",
+                      }}
+                      onMouseEnter={(e) =>
+                        (e.currentTarget.style.background = "var(--bg3)")
+                      }
+                      onMouseLeave={(e) =>
+                        (e.currentTarget.style.background = "transparent")
+                      }
+                    >
+                      <td style={td}>{fmtD(it.date)}</td>
+                      <td style={{ ...td, color: TYPE_COLORS[it.album_type] }}>
+                        {it.album_type === "NORMAL"
+                          ? "MAGAZINE"
+                          : it.album_type}
+                      </td>
+                      <td style={{ ...td, color: "var(--amber)" }}>
+                        {it.job_no}
+                      </td>
+                      <td style={td}>{it.customer}</td>
+                      <td style={td}>{it.couple_name || "—"}</td>
+                      <td style={{ ...td, borderRight: "none", fontWeight: 600 }}>
+                        {it.print_size || "-"} · {it.print_pages || "-"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </>
+      )}
+
+      {viewJob && (
+        <JobCardViewModal
+          job={viewJob}
+          onClose={() => setViewJob(null)}
+          addToast={addToast}
+        />
+      )}
+    </div>
+  );
+}
+
+
 // ── History page ──────────────────────────────────────────────────────────────
 function HistoryPage() {
   const { toasts, add } = useToast();
   const isMobile = useIsMobile();
 
   const today = slDateStr(new Date());
+  const [mode, setMode] = useState("daily"); // "daily" | "customer"   ← NEW
   const [selectedDate, setSelectedDate] = useState(today);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -21485,6 +21850,7 @@ function HistoryPage() {
   const [machineFilter, setMachineFilter] = useState("");
   const [albumTypeFilter, setAlbumTypeFilter] = useState("");
   const [open, setOpen] = useState(false);
+
   useEffect(() => {
     const t = setTimeout(() => {
       setDebouncedSearch(search);
@@ -21494,14 +21860,16 @@ function HistoryPage() {
   }, [search]);
 
   useEffect(() => {
+    if (mode !== "daily") return; // ← NEW: don't fetch while on the customer tab
     apiFetch(
       `/api/history/dates-with-completions?year=${calYear}&month=${calMonth}`,
     )
       .then(setDotDays)
       .catch(() => {});
-  }, [calYear, calMonth]);
+  }, [calYear, calMonth, mode]);
 
   useEffect(() => {
+    if (mode !== "daily") return; // ← NEW: don't fetch while on the customer tab
     setLoading(true);
     const params = new URLSearchParams({
       date: selectedDate,
@@ -21520,7 +21888,14 @@ function HistoryPage() {
         add(err.message, "error");
         setLoading(false);
       });
-  }, [selectedDate, debouncedSearch, machineFilter, albumTypeFilter, page]);
+  }, [
+    selectedDate,
+    debouncedSearch,
+    machineFilter,
+    albumTypeFilter,
+    page,
+    mode,
+  ]);
 
   function MiniCalendar() {
     const DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
@@ -21683,7 +22058,7 @@ function HistoryPage() {
             const t = new Date();
             setCalYear(t.getFullYear());
             setCalMonth(t.getMonth() + 1);
-            setSelectedDate(t.toISOString().slice(0, 10));
+            setSelectedDate(slDateStr(t)); // ← fixed: Sri Lanka day, not UTC day
             setPage(1);
             if (isMobile) setShowCal(false);
           }}
@@ -21725,241 +22100,170 @@ function HistoryPage() {
   return (
     <>
       <Shell title="JOB HISTORY" accent="var(--cyan)">
-        {/* On mobile: search bar + calendar toggle up top, then list */}
-        {isMobile ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {/* Search + calendar toggle row */}
-            <div style={{ display: "flex", gap: 8 }}>
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Job no / Studio / Couple…"
-                style={{ flex: 1, margin: 0 }}
-              />
-              <button
-                onClick={() => setShowCal((p) => !p)}
-                style={{
-                  padding: "0 14px",
-                  background: showCal ? "var(--cyan)" : "var(--bg3)",
-                  color: showCal ? "#000" : "var(--text-sec)",
-                  border: `1px solid ${showCal ? "var(--cyan)" : "var(--border)"}`,
-                  borderRadius: 6,
-                  fontWeight: 700,
-                  fontSize: 12,
-                  flexShrink: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                <Calendar size={14} />
-                {selectedDate.slice(5).replace("-", "/")}
-              </button>
-            </div>
-
-            <select
-              value={machineFilter}
-              onChange={(e) => {
-                setMachineFilter(e.target.value);
-                setPage(1);
+        {/* ── NEW: tabs ── */}
+        <div style={{ display: "flex", gap: 6, marginBottom: 14 }}>
+          {[
+            ["daily", "Daily History"],
+            ["customer", "Customer Monthly"],
+          ].map(([k, lbl]) => (
+            <button
+              key={k}
+              onClick={() => setMode(k)}
+              style={{
+                flex: isMobile ? 1 : "unset",
+                padding: "9px 18px",
+                fontSize: 13,
+                fontWeight: 800,
+                borderRadius: 6,
+                background: mode === k ? "var(--cyan)" : "var(--bg2)",
+                color: mode === k ? "#000" : "var(--text-sec)",
+                border: `1px solid ${mode === k ? "var(--cyan)" : "var(--border)"}`,
               }}
-              style={{ margin: 0 }}
             >
-              <option value="">All Machines</option>
-              {MACHINES.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+              {lbl}
+            </button>
+          ))}
+        </div>
 
-            <select
-              value={albumTypeFilter}
-              onChange={(e) => {
-                setAlbumTypeFilter(e.target.value);
-                setPage(1);
-              }}
-              style={{ margin: 0 }}
-            >
-              <option value="">All Album Types</option>
-              {ALBUM_TYPES.map((a) => (
-                <option key={a.value} value={a.value}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-            {search && (
-              <button
-                onClick={() => {
-                  setSearch("");
-                  setPage(1);
-                }}
-                style={{ fontSize: 12, color: "var(--red)", textAlign: "left" }}
-              >
-                Clear search
-              </button>
-            )}
-            {showCal && <MiniCalendar />}
-            {data && (
-              <div
-                style={{
-                  background: "var(--bg2)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 8,
-                  padding: "10px 14px",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
-                  {search ? "matching jobs" : selectedLabel}
-                </span>
-                <span
-                  style={{
-                    fontFamily: "var(--fd)",
-                    fontSize: 24,
-                    fontWeight: 900,
-                    color: "var(--cyan)",
-                  }}
-                >
-                  {data.total}
-                </span>
-              </div>
-            )}
-            <HistoryList
-              data={data}
-              loading={loading}
-              search={search}
-              selectedDate={selectedDate}
-              fmtDate={fmtDate}
-              fmtTime={fmtTime}
-              setPrintJob={setPrintJob}
-              page={page}
-              setPage={setPage}
-              addToast={add}
-            />
-          </div>
-        ) : (
-          /* Desktop: sidebar + list */
-          <div
-            className="r-history-layout"
-            style={{
-              display: "grid",
-              gridTemplateColumns: "240px 1fr",
-              gap: 16,
-              alignItems: "start",
-            }}
-          >
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <MiniCalendar />
-              <div
-                style={{
-                  background: "var(--bg2)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 8,
-                  padding: 12,
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: 11,
-                    color: "var(--text-dim)",
-                    textTransform: "uppercase",
-                    letterSpacing: ".1em",
-                    fontWeight: 700,
-                    marginBottom: 6,
-                  }}
-                >
-                  Search
-                </div>
+        {/* ── NEW: customer monthly report ── */}
+        {mode === "customer" && <CustomerMonthReport addToast={add} />}
+
+        {/* ── existing daily history (unchanged, only wrapped in mode check) ── */}
+        {mode === "daily" &&
+          (isMobile ? (
+            /* On mobile: search bar + calendar toggle up top, then list */
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {/* Search + calendar toggle row */}
+              <div style={{ display: "flex", gap: 8 }}>
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Job no / Studio / Couple…"
-                  style={{ margin: 0 }}
+                  style={{ flex: 1, margin: 0 }}
                 />
-                {search && (
-                  <button
-                    onClick={() => {
-                      setSearch("");
-                      setPage(1);
-                    }}
-                    style={{
-                      marginTop: 6,
-                      fontSize: 12,
-                      color: "var(--red)",
-                      width: "100%",
-                      textAlign: "center",
-                    }}
-                  >
-                    ✕ Clear
-                  </button>
-                )}
-
-                <div
+                <button
+                  onClick={() => setShowCal((p) => !p)}
                   style={{
-                    position: "relative",
-                    width: "100%",
-                    marginTop: 10,
+                    padding: "0 14px",
+                    background: showCal ? "var(--cyan)" : "var(--bg3)",
+                    color: showCal ? "#000" : "var(--text-sec)",
+                    border: `1px solid ${showCal ? "var(--cyan)" : "var(--border)"}`,
+                    borderRadius: 6,
+                    fontWeight: 700,
+                    fontSize: 12,
+                    flexShrink: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
                   }}
                 >
-                  <select
-                    value={machineFilter}
-                    onFocus={() => setOpen(true)}
-                    onBlur={() => setOpen(false)}
-                    onChange={(e) => {
-                      setMachineFilter(e.target.value);
-                      setPage(1);
-                      setOpen(false);
-                    }}
-                    style={{
-                      width: "100%",
-                      paddingRight: "40px",
-                      appearance: "none",
-                      WebkitAppearance: "none",
-                      MozAppearance: "none",
-                    }}
-                  >
-                    <option value="">All Machines</option>
-                    {MACHINES.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
+                  <Calendar size={14} />
+                  {selectedDate.slice(5).replace("-", "/")}
+                </button>
+              </div>
 
-                  <ChevronDown
-                    size={18}
-                    style={{
-                      position: "absolute",
-                      right: 12,
-                      top: "50%",
-                      transform: `translateY(-50%) rotate(${open ? 180 : 0}deg)`,
-                      transition: "transform 0.2s ease",
-                      pointerEvents: "none",
-                      color: "#888",
-                    }}
-                  />
-                </div>
+              <select
+                value={machineFilter}
+                onChange={(e) => {
+                  setMachineFilter(e.target.value);
+                  setPage(1);
+                }}
+                style={{ margin: 0 }}
+              >
+                <option value="">All Machines</option>
+                {MACHINES.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
 
-                <select
-                  value={albumTypeFilter}
-                  onChange={(e) => {
-                    setAlbumTypeFilter(e.target.value);
+              <select
+                value={albumTypeFilter}
+                onChange={(e) => {
+                  setAlbumTypeFilter(e.target.value);
+                  setPage(1);
+                }}
+                style={{ margin: 0 }}
+              >
+                <option value="">All Album Types</option>
+                {ALBUM_TYPES.map((a) => (
+                  <option key={a.value} value={a.value}>
+                    {a.label}
+                  </option>
+                ))}
+              </select>
+              {search && (
+                <button
+                  onClick={() => {
+                    setSearch("");
                     setPage(1);
                   }}
-                  style={{ marginTop: 8 }}
+                  style={{
+                    fontSize: 12,
+                    color: "var(--red)",
+                    textAlign: "left",
+                  }}
                 >
-                  <option value="">All Album Types</option>
-                  {ALBUM_TYPES.map((a) => (
-                    <option key={a.value} value={a.value}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  Clear search
+                </button>
+              )}
+              {showCal && <MiniCalendar />}
               {data && (
+                <div
+                  style={{
+                    background: "var(--bg2)",
+                    border: "1px solid var(--border)",
+                    borderRadius: 8,
+                    padding: "10px 14px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                  }}
+                >
+                  <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
+                    {search ? "matching jobs" : selectedLabel}
+                  </span>
+                  <span
+                    style={{
+                      fontFamily: "var(--fd)",
+                      fontSize: 24,
+                      fontWeight: 900,
+                      color: "var(--cyan)",
+                    }}
+                  >
+                    {data.total}
+                  </span>
+                </div>
+              )}
+              <HistoryList
+                data={data}
+                loading={loading}
+                search={search}
+                selectedDate={selectedDate}
+                fmtDate={fmtDate}
+                fmtTime={fmtTime}
+                setPrintJob={setPrintJob}
+                page={page}
+                setPage={setPage}
+                addToast={add}
+              />
+            </div>
+          ) : (
+            /* Desktop: sidebar + list */
+            <div
+              className="r-history-layout"
+              style={{
+                display: "grid",
+                gridTemplateColumns: "240px 1fr",
+                gap: 16,
+                alignItems: "start",
+              }}
+            >
+              <div
+                style={{ display: "flex", flexDirection: "column", gap: 12 }}
+              >
+                <MiniCalendar />
                 <div
                   style={{
                     background: "var(--bg2)",
@@ -21975,50 +22279,157 @@ function HistoryPage() {
                       textTransform: "uppercase",
                       letterSpacing: ".1em",
                       fontWeight: 700,
-                      marginBottom: 8,
+                      marginBottom: 6,
                     }}
                   >
-                    Results
+                    Search
                   </div>
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Job no / Studio / Couple…"
+                    style={{ margin: 0 }}
+                  />
+                  {search && (
+                    <button
+                      onClick={() => {
+                        setSearch("");
+                        setPage(1);
+                      }}
+                      style={{
+                        marginTop: 6,
+                        fontSize: 12,
+                        color: "var(--red)",
+                        width: "100%",
+                        textAlign: "center",
+                      }}
+                    >
+                      ✕ Clear
+                    </button>
+                  )}
+
                   <div
                     style={{
-                      fontFamily: "var(--fd)",
-                      fontSize: 32,
-                      fontWeight: 900,
-                      color: "var(--cyan)",
-                      lineHeight: 1,
+                      position: "relative",
+                      width: "100%",
+                      marginTop: 10,
                     }}
                   >
-                    {data.total}
+                    <select
+                      value={machineFilter}
+                      onFocus={() => setOpen(true)}
+                      onBlur={() => setOpen(false)}
+                      onChange={(e) => {
+                        setMachineFilter(e.target.value);
+                        setPage(1);
+                        setOpen(false);
+                      }}
+                      style={{
+                        width: "100%",
+                        paddingRight: "40px",
+                        appearance: "none",
+                        WebkitAppearance: "none",
+                        MozAppearance: "none",
+                      }}
+                    >
+                      <option value="">All Machines</option>
+                      {MACHINES.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <ChevronDown
+                      size={18}
+                      style={{
+                        position: "absolute",
+                        right: 12,
+                        top: "50%",
+                        transform: `translateY(-50%) rotate(${open ? 180 : 0}deg)`,
+                        transition: "transform 0.2s ease",
+                        pointerEvents: "none",
+                        color: "#888",
+                      }}
+                    />
                   </div>
-                  <div
-                    style={{
-                      fontSize: 11,
-                      color: "var(--text-dim)",
-                      marginTop: 4,
+
+                  <select
+                    value={albumTypeFilter}
+                    onChange={(e) => {
+                      setAlbumTypeFilter(e.target.value);
+                      setPage(1);
                     }}
+                    style={{ marginTop: 8 }}
                   >
-                    {search
-                      ? "matching jobs"
-                      : `completed on ${fmtDate(selectedDate + "T00:00:00")}`}
-                  </div>
+                    <option value="">All Album Types</option>
+                    {ALBUM_TYPES.map((a) => (
+                      <option key={a.value} value={a.value}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              )}
+                {data && (
+                  <div
+                    style={{
+                      background: "var(--bg2)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 8,
+                      padding: 12,
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 11,
+                        color: "var(--text-dim)",
+                        textTransform: "uppercase",
+                        letterSpacing: ".1em",
+                        fontWeight: 700,
+                        marginBottom: 8,
+                      }}
+                    >
+                      Results
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: "var(--fd)",
+                        fontSize: 32,
+                        fontWeight: 900,
+                        color: "var(--cyan)",
+                        lineHeight: 1,
+                      }}
+                    >
+                      {data.total}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        color: "var(--text-dim)",
+                        marginTop: 4,
+                      }}
+                    >
+                      {search
+                        ? "matching jobs"
+                        : `completed on ${fmtDate(selectedDate + "T00:00:00")}`}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <HistoryList
+                data={data}
+                loading={loading}
+                search={search}
+                selectedDate={selectedDate}
+                fmtDate={fmtDate}
+                fmtTime={fmtTime}
+                setPrintJob={setPrintJob}
+                page={page}
+                setPage={setPage}
+                addToast={add}
+              />
             </div>
-            <HistoryList
-              data={data}
-              loading={loading}
-              search={search}
-              selectedDate={selectedDate}
-              fmtDate={fmtDate}
-              fmtTime={fmtTime}
-              setPrintJob={setPrintJob}
-              page={page}
-              setPage={setPage}
-              addToast={add}
-            />
-          </div>
-        )}
+          ))}
       </Shell>
       {printJob && (
         <PrintJobCardModal job={printJob} onClose={() => setPrintJob(null)} />
