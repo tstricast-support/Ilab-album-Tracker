@@ -556,6 +556,7 @@ const DEFAULT_THEME = {
   infoText: "#7fd4ff",
   dateIconInvert: "1",
   titleShadow: "var(--title-shadow)",
+  snow: true,
 };
 
 const LIGHT_THEME = {
@@ -1069,6 +1070,26 @@ function AppearanceModal({ onClose }) {
             </select>
           </div>
         </div>
+
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            cursor: "pointer",
+            textTransform: "none",
+            letterSpacing: 0,
+            fontSize: 13,
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={theme.snow !== false}
+            onChange={(e) => updateTheme({ snow: e.target.checked })}
+            style={{ width: 16, height: 16, margin: 0 }}
+          />
+          ❄ Falling snow (December)
+        </label>
 
         <div style={{ display: "flex", gap: 8 }}>
           <button
@@ -2459,6 +2480,111 @@ function slDateStr(date) {
   // of what timezone the viewing device is set to.
   const SL_OFFSET_MS = (5 * 60 + 30) * 60000;
   return new Date(date.getTime() + SL_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+// ── Snow effect (December) ────────────────────────────────────────────────────
+// Set FORCE_SNOW = true to show snow in any month (useful for testing).
+const FORCE_SNOW = false;
+const isSnowSeason = () => FORCE_SNOW || new Date().getMonth() === 11; // 11 = December
+
+function SnowEffect() {
+  const { theme } = useAppearance();
+  const canvasRef = useRef(null);
+  const isLight = theme.name === "light";
+  const enabled = theme.snow !== false && isSnowSeason();
+
+  useEffect(() => {
+    if (!enabled) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let w = 0, h = 0, raf = null, flakes = [];
+
+    function makeFlake(randomY = true) {
+      return {
+        x: Math.random() * w,
+        y: randomY ? Math.random() * h : -10,
+        r: Math.random() * 2.6 + 0.8,        // radius
+        s: Math.random() * 0.9 + 0.4,        // fall speed
+        d: Math.random() * 0.6 - 0.3,        // sideways drift
+        p: Math.random() * Math.PI * 2,      // sway phase
+        o: Math.random() * 0.4 + 0.5,        // opacity
+      };
+    }
+
+    function resize() {
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const count = w <= 640 ? 45 : 90;
+      flakes = Array.from({ length: count }, () => makeFlake(true));
+    }
+
+    function frame() {
+      ctx.clearRect(0, 0, w, h);
+      if (isLight) {
+        ctx.shadowBlur = 3;
+        ctx.shadowColor = "rgba(60,80,120,.55)";
+      } else {
+        ctx.shadowBlur = 0;
+      }
+      for (const f of flakes) {
+        f.p += 0.015;
+        f.y += f.s;
+        f.x += f.d + Math.sin(f.p) * 0.5;
+        if (f.y > h + 10 || f.x < -10 || f.x > w + 10) {
+          Object.assign(f, makeFlake(false), { x: Math.random() * w });
+        }
+        ctx.beginPath();
+        ctx.fillStyle = `rgba(255,255,255,${f.o})`;
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      raf = requestAnimationFrame(frame);
+    }
+
+    function onVis() {
+      if (document.hidden) {
+        cancelAnimationFrame(raf);
+        raf = null;
+      } else if (!raf) {
+        raf = requestAnimationFrame(frame);
+      }
+    }
+
+    resize();
+    raf = requestAnimationFrame(frame);
+    window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [enabled, isLight]);
+
+  if (!enabled) return null;
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      style={{
+        position: "fixed",
+        top: 0,
+        left: 0,
+        pointerEvents: "none", // never blocks clicks
+        zIndex: 7000,          // above page content, below modals/toasts
+      }}
+    />
+  );
 }
 
 // ── Router ────────────────────────────────────────────────────────────────────
@@ -25074,34 +25200,35 @@ export default function App() {
   return (
     <AppearanceProvider>
       <ErrorBoundary>
-      <GlobalResponsiveStyles />
-      {page === "entry" ? (
-        <EntryPage />
-      ) : page === "boxmaker" ? (
-        <BoxMakerPage />
-      ) : page === "manage" ? (
-        <ManagePage />
-      ) : page === "station" ? (
-        <StationPage deptKey={dept} />
-      ) : page === "damages" ? (
-        <DamagesPage deptKey={dept} />
-      ) : page === "papers" ? (
-        <PapersPage />
-      ) : page === "history" ? (
-        <HistoryPage />
-      ) : page === "date-fix" ? (
-        <AdminDateFixPage />
-      ) : page === "fix-jobcard" ? (
-        <AdminFixJobCardPage />
-      ) : page === "admin-chat" ? (
-        <AdminChatPage
-          Shell={Shell}
-          useToast={useToast}
-          ToastStack={ToastStack}
-        />
-      ) : (
-        <DashboardPage />
-      )}
+        <GlobalResponsiveStyles />
+        <SnowEffect />
+        {page === "entry" ? (
+          <EntryPage />
+        ) : page === "boxmaker" ? (
+          <BoxMakerPage />
+        ) : page === "manage" ? (
+          <ManagePage />
+        ) : page === "station" ? (
+          <StationPage deptKey={dept} />
+        ) : page === "damages" ? (
+          <DamagesPage deptKey={dept} />
+        ) : page === "papers" ? (
+          <PapersPage />
+        ) : page === "history" ? (
+          <HistoryPage />
+        ) : page === "date-fix" ? (
+          <AdminDateFixPage />
+        ) : page === "fix-jobcard" ? (
+          <AdminFixJobCardPage />
+        ) : page === "admin-chat" ? (
+          <AdminChatPage
+            Shell={Shell}
+            useToast={useToast}
+            ToastStack={ToastStack}
+          />
+        ) : (
+          <DashboardPage />
+        )}
       </ErrorBoundary>
     </AppearanceProvider>
   );
