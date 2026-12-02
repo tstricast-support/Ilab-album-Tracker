@@ -8455,6 +8455,138 @@ function AlbumTypeModal({ job, onConfirm }) {
   );
 }
 
+// ── Job card draft (auto-save of the half-filled create form) ─────────
+const DRAFT_KEY = `ilab-job-draft:${ROLE}`;
+const DRAFT_MAX_AGE_MS = 24 * 3600 * 1000; // forget drafts older than 24h
+
+function hasDraftContent(d) {
+  if (!d) return false;
+  // priority / delivery_type always have default values, so ignore them
+  return Object.entries(d).some(
+    ([k, v]) =>
+      !k.startsWith("_") &&
+      k !== "priority" &&
+      k !== "delivery_type" &&
+      String(v || "").trim() !== "",
+  );
+}
+
+function readDraft() {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (Date.now() - (d._t || 0) > DRAFT_MAX_AGE_MS) {
+      localStorage.removeItem(DRAFT_KEY);
+      return null;
+    }
+    return hasDraftContent(d) ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearDraft() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {}
+}
+
+function DraftRestoreModal({ draft, onRestore, onDiscard }) {
+  const isMobile = useIsMobile();
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "var(--overlay)",
+        display: "flex",
+        alignItems: isMobile ? "flex-end" : "center",
+        justifyContent: "center",
+        zIndex: 9900,
+      }}
+    >
+      <div
+        style={{
+          background: "var(--bg1)",
+          border: "1px solid var(--amber)",
+          borderRadius: isMobile ? "16px 16px 0 0" : 12,
+          padding: 24,
+          width: "100%",
+          maxWidth: 400,
+          display: "flex",
+          flexDirection: "column",
+          gap: 14,
+        }}
+      >
+        <div
+          style={{
+            fontSize: 11,
+            color: "var(--amber)",
+            textTransform: "uppercase",
+            letterSpacing: ".1em",
+            fontWeight: 800,
+          }}
+        >
+          Unsaved Job Card Found
+        </div>
+        <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text-pri)" }}>
+          Do you want to add your previous data?
+        </div>
+        <div
+          style={{
+            background: "var(--bg2)",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+            padding: "10px 12px",
+            fontSize: 13,
+            color: "var(--text-sec)",
+            lineHeight: 1.6,
+          }}
+        >
+          {draft.job_no && <div>Job No: <b>{draft.job_no}</b></div>}
+          {draft.customer && <div>Studio: <b>{draft.customer}</b></div>}
+          {draft.couple_name && <div>Couple: <b>{draft.couple_name}</b></div>}
+          {!draft.job_no && !draft.customer && !draft.couple_name && (
+            <div>Partly filled form</div>
+          )}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            onClick={onRestore}
+            style={{
+              flex: 1,
+              padding: "12px 0",
+              background: "var(--amber)",
+              color: "#000",
+              borderRadius: 8,
+              fontWeight: 800,
+              fontSize: 15,
+            }}
+          >
+            OK
+          </button>
+          <button
+            onClick={onDiscard}
+            style={{
+              flex: 1,
+              padding: "12px 0",
+              background: "var(--danger-bg)",
+              color: "var(--red)",
+              border: "1px solid var(--red)",
+              borderRadius: 8,
+              fontWeight: 800,
+              fontSize: 15,
+            }}
+          >
+            Discard
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function EntryPage() {
   const { toasts, add } = useToast();
   const [busy, setBusy] = useState(false);
@@ -8480,6 +8612,50 @@ function EntryPage() {
   const [now, setNow] = useState(Date.now());
   const formRef = useRef(null);
   const editRef = useRef(null);
+  // ── Draft handling ──
+  const [draftPrompt, setDraftPrompt] = useState(() => readDraft()); // draft waiting for OK / Discard
+  const [restored, setRestored] = useState(null); // values used as the form's defaults
+  const [formKey, setFormKey] = useState(0); // changing it remounts the form
+
+  function saveDraft() {
+    if (draftPrompt) return; // don't overwrite the old draft while the popup is open
+    const f = formRef.current;
+    if (!f) return;
+    const d = {};
+    new FormData(f).forEach((v, k) => {
+      d[k] = String(v);
+    });
+    d.payment_by = paymentBy;
+    try {
+      if (hasDraftContent(d))
+        localStorage.setItem(
+          DRAFT_KEY,
+          JSON.stringify({ ...d, _t: Date.now() }),
+        );
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch {}
+  }
+
+  // payment is React state (not a form field), so save when it changes
+  useEffect(() => {
+    saveDraft();
+  }, [paymentBy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function handleRestoreDraft() {
+    const d = draftPrompt;
+    setRestored(d);
+    setProntoAddr(d.pronto_address || "");
+    setProntoAuto(false);
+    setPaymentBy(d.payment_by || "");
+    if (d.payment_by) setShowNewPayment(true);
+    setFormKey((k) => k + 1); // remount the form so defaults are applied
+    setDraftPrompt(null);
+  }
+
+  function handleDiscardDraft() {
+    clearDraft();
+    setDraftPrompt(null);
+  }
   const isMobile = useIsMobile();
 
   const EDIT_MS = 24 * 3600 * 1000; // edit window: 24 hours
@@ -8501,48 +8677,48 @@ function EntryPage() {
   }
 
   const reload = useCallback(async () => {
-  try {
-    const jobList = await api.jobs(false);
-    setIfChanged(setJobs)(jobList);
-  } catch {}
-  try {
-    const ds = await api.deptStats();
-    setTodayCount((prev) => {
-      const next = ds?.daily?.ENTRY ?? 0;
-      return prev === next ? prev : next;
-    });
-  } catch {}
-}, []);
+    try {
+      const jobList = await api.jobs(false);
+      setIfChanged(setJobs)(jobList);
+    } catch {}
+    try {
+      const ds = await api.deptStats();
+      setTodayCount((prev) => {
+        const next = ds?.daily?.ENTRY ?? 0;
+        return prev === next ? prev : next;
+      });
+    } catch {}
+  }, []);
 
-usePolling(reload);
+  usePolling(reload);
 
-const loadKnownPayments = useCallback(() => {
-  api
-    .knownPaymentNames()
-    .then((pn) => setIfChanged(setKnownPayments)(pn?.names || []))
-    .catch(() => {});
-}, []);
+  const loadKnownPayments = useCallback(() => {
+    api
+      .knownPaymentNames()
+      .then((pn) => setIfChanged(setKnownPayments)(pn?.names || []))
+      .catch(() => {});
+  }, []);
 
-const loadSuggestions = useCallback(() => {
-  api
-    .jobFieldSuggestions()
-    .then((d) => setIfChanged(setSuggestions)(d || {}))
-    .catch(() => {});
-}, []);
+  const loadSuggestions = useCallback(() => {
+    api
+      .jobFieldSuggestions()
+      .then((d) => setIfChanged(setSuggestions)(d || {}))
+      .catch(() => {});
+  }, []);
 
-const loadPhotographers = useCallback(() => {
-  api
-    .photographers()
-    .then((d) => setIfChanged(setPhotographers)(d || []))
-    .catch(() => {});
-}, []);
+  const loadPhotographers = useCallback(() => {
+    api
+      .photographers()
+      .then((d) => setIfChanged(setPhotographers)(d || []))
+      .catch(() => {});
+  }, []);
 
-// initial load of both lists (loadSuggestions is defined above, so this is safe)
-useEffect(() => {
-  loadKnownPayments();
-  loadSuggestions();
-  loadPhotographers();
-}, [loadKnownPayments, loadSuggestions, loadPhotographers]);
+  // initial load of both lists (loadSuggestions is defined above, so this is safe)
+  useEffect(() => {
+    loadKnownPayments();
+    loadSuggestions();
+    loadPhotographers();
+  }, [loadKnownPayments, loadSuggestions, loadPhotographers]);
 
   // Tick every second to drive countdown + auto-hide
   useEffect(() => {
@@ -8569,8 +8745,6 @@ useEffect(() => {
       add("Delete window expired. Job can no longer be deleted.", "error");
     }
   }, [now, deleteJob]);
-
-
 
   // ── Helpers ──────────────────────────────────────────────────────────
   function isInProduction(job) {
@@ -8628,14 +8802,19 @@ useEffect(() => {
         payment_by: paymentBy.trim() || "",
       });
       add(`✓ Job #${job_no} created.`, "success");
-      formRef.current?.reset();
+
+      // job saved -> the draft is no longer needed
+      clearDraft();
+      setRestored(null);
+      setFormKey((k) => k + 1); // remount = completely empty form
       setProntoAddr("");
       setProntoAuto(false);
       setPaymentBy("");
       setShowNewPayment(false);
+
       reload();
       loadKnownPayments();
-      loadSuggestions(); // new studio/size/etc. appear next time
+      loadSuggestions();
       setAlbumTypeJob(created);
     } catch (err) {
       add(err.message, "error");
@@ -8644,67 +8823,70 @@ useEffect(() => {
     }
   }
 
-async function handleAlbumTypeConfirm(type) {
-  const job = albumTypeJob;
-  try {
-    await api.setAlbumType(job.id, type);
-    add(`✓ Marked as ${ALBUM_TYPES.find((a) => a.value === type)?.label}`, "success");
-    setPrintJob({ ...job, album_type: type });   // ← opens the print chooser
-  } catch (err) {
-    add(err.message, "error");
-  } finally {
-    setAlbumTypeJob(null);
-    reload();
+  async function handleAlbumTypeConfirm(type) {
+    const job = albumTypeJob;
+    try {
+      await api.setAlbumType(job.id, type);
+      add(
+        `✓ Marked as ${ALBUM_TYPES.find((a) => a.value === type)?.label}`,
+        "success",
+      );
+      setPrintJob({ ...job, album_type: type }); // ← opens the print chooser
+    } catch (err) {
+      add(err.message, "error");
+    } finally {
+      setAlbumTypeJob(null);
+      reload();
+    }
   }
-}
 
   // ── Edit save ─────────────────────────────────────────────────────────
-async function handleEditSave(e) {
-  e.preventDefault();
-  if (!isEditable(editJob)) {
-    add("Edit window (24h) expired. Job is now locked.", "error");
-    setEditJob(null);
-    return;
-  }
-  if (!editorName.trim()) {
-    add("Please enter your name before saving.", "error");
-    return;
-  }
-  const fd = new FormData(e.currentTarget);
-  setBusy(true);
-  try {
-    await api.updateJob(editJob.id, {
-      edited_by: editorName.trim(),
-      couple_name: fd.get("couple_name") || "",
-      order_no: fd.get("order_no") || "",
-      dele_date: new Date(fd.get("dele_date")).toISOString(),
-      priority: fd.get("priority"),
-      delivery_type: fd.get("delivery_type"),
-      pronto_address:
-        fd.get("delivery_type") === "PRONTO"
-          ? (fd.get("pronto_address") || "").trim()
-          : "",
-      special_note: fd.get("special_note") || "",
-      print_size: fd.get("print_size") || "",
-      print_pages: fd.get("print_pages") || "",
-      laser_cover_type: fd.get("laser_cover_type") || "",
-      laminate_type: fd.get("laminate_type") || "",
-      bind_rexing_no: fd.get("bind_rexing_no") || "",
-      box_type: fd.get("box_type") || "",
-    });
+  async function handleEditSave(e) {
+    e.preventDefault();
+    if (!isEditable(editJob)) {
+      add("Edit window (24h) expired. Job is now locked.", "error");
+      setEditJob(null);
+      return;
+    }
+    if (!editorName.trim()) {
+      add("Please enter your name before saving.", "error");
+      return;
+    }
+    const fd = new FormData(e.currentTarget);
+    setBusy(true);
     try {
-      localStorage.setItem(`ilab-editor-name:${ROLE}`, editorName.trim());
-    } catch {}
-    add(`✓ Job #${editJob.job_no} updated.`, "success");
-    setEditJob(null);
-    reload();
-    loadSuggestions(); 
-  } catch (err) {
-    add(err.message, "error");
-  } finally {
-    setBusy(false);
+      await api.updateJob(editJob.id, {
+        edited_by: editorName.trim(),
+        couple_name: fd.get("couple_name") || "",
+        order_no: fd.get("order_no") || "",
+        dele_date: new Date(fd.get("dele_date")).toISOString(),
+        priority: fd.get("priority"),
+        delivery_type: fd.get("delivery_type"),
+        pronto_address:
+          fd.get("delivery_type") === "PRONTO"
+            ? (fd.get("pronto_address") || "").trim()
+            : "",
+        special_note: fd.get("special_note") || "",
+        print_size: fd.get("print_size") || "",
+        print_pages: fd.get("print_pages") || "",
+        laser_cover_type: fd.get("laser_cover_type") || "",
+        laminate_type: fd.get("laminate_type") || "",
+        bind_rexing_no: fd.get("bind_rexing_no") || "",
+        box_type: fd.get("box_type") || "",
+      });
+      try {
+        localStorage.setItem(`ilab-editor-name:${ROLE}`, editorName.trim());
+      } catch {}
+      add(`✓ Job #${editJob.job_no} updated.`, "success");
+      setEditJob(null);
+      reload();
+      loadSuggestions();
+    } catch (err) {
+      add(err.message, "error");
+    } finally {
+      setBusy(false);
+    }
   }
-}
 
   // ── Delete ────────────────────────────────────────────────────────────
   async function handleDelete() {
@@ -8723,7 +8905,7 @@ async function handleEditSave(e) {
     }
   }
 
-    // Studio name typed/picked -> fill Pronto address from the Manage list
+  // Studio name typed/picked -> fill Pronto address from the Manage list
   function handleCustomerChange(value) {
     const key = value.trim().toLowerCase();
     const match = key
@@ -8736,10 +8918,11 @@ async function handleEditSave(e) {
       setProntoAddr("");
       setProntoAuto(false);
     }
+    saveDraft(); // picking from the suggestion list doesn't fire onInput
   }
 
-// Only registered (Manage) photographers are suggested
-const customerSuggestions = photographers.map((p) => p.name);
+  // Only registered (Manage) photographers are suggested
+  const customerSuggestions = photographers.map((p) => p.name);
 
   // ── Editable jobs (filtered list - re-evaluated every second via `now`) ──────
   const editableJobs = jobs.filter(isEditable);
@@ -8751,27 +8934,27 @@ const customerSuggestions = photographers.map((p) => p.name);
         accent="var(--amber)"
         topRightPrimary={
           <>
-          {ROLE !== "PRINTING" && (
-            <button
-              onClick={() => navigate("/manage")}
-              style={{
-                padding: isMobile ? "6px 10px" : "8px 14px",
-                background: "var(--bg3)",
-                color: "var(--cyan)",
-                border: "1px solid var(--cyan)",
-                borderRadius: 6,
-                fontWeight: 800,
-                cursor: "pointer",
-                fontSize: isMobile ? 11 : 13,
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                whiteSpace: "nowrap",
-              }}
-            >
-              <Users size={14} /> Manage
-            </button>
-          )}
+            {ROLE !== "PRINTING" && (
+              <button
+                onClick={() => navigate("/manage")}
+                style={{
+                  padding: isMobile ? "6px 10px" : "8px 14px",
+                  background: "var(--bg3)",
+                  color: "var(--cyan)",
+                  border: "1px solid var(--cyan)",
+                  borderRadius: 6,
+                  fontWeight: 800,
+                  cursor: "pointer",
+                  fontSize: isMobile ? 11 : 13,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <Users size={14} /> Manage
+              </button>
+            )}
             <button
               onClick={() => setShowDayPlan(true)}
               style={{
@@ -8859,9 +9042,12 @@ const customerSuggestions = photographers.map((p) => p.name);
           showBreakdown={true}
         />
         {/* ── Create form ── */}
+        {/* ── Create form ── */}
         <form
+          key={formKey}
           ref={formRef}
           onSubmit={handleSubmit}
+          onInput={saveDraft}
           autoComplete="off"
           style={{
             maxWidth: 900,
@@ -8875,42 +9061,63 @@ const customerSuggestions = photographers.map((p) => p.name);
             <div className="r-grid-3" style={{ marginBottom: 14 }}>
               <div>
                 <label>Job No *</label>
-                <input name="job_no" placeholder="JOB-0001" />
+                <input
+                  name="job_no"
+                  placeholder="JOB-0001"
+                  defaultValue={restored?.job_no || ""}
+                />
               </div>
               <div>
                 <label>Photographer / Studio *</label>
                 <AutocompleteInput
                   name="customer"
                   placeholder="Studio name"
+                  defaultValue={restored?.customer || ""}
                   suggestions={customerSuggestions}
                   onValueChange={handleCustomerChange}
                 />
               </div>
               <div>
                 <label>Couple Name</label>
-                <input name="couple_name" placeholder="Optional" />
+                <input
+                  name="couple_name"
+                  placeholder="Optional"
+                  defaultValue={restored?.couple_name || ""}
+                />
               </div>
             </div>
             <div className="r-grid-3">
               <div>
                 <label>Order No</label>
-                <input name="order_no" placeholder="Optional" />
+                <input
+                  name="order_no"
+                  placeholder="Optional"
+                  defaultValue={restored?.order_no || ""}
+                />
               </div>
               <div>
                 <label>Delivery Date *</label>
-                <input name="dele_date" type="date" />
+                <input
+                  name="dele_date"
+                  type="date"
+                  defaultValue={restored?.dele_date || ""}
+                />
               </div>
               <div>
                 <label>Priority</label>
-                <select name="priority" defaultValue="NORMAL">
+                <select
+                  name="priority"
+                  defaultValue={restored?.priority || "NORMAL"}
+                >
                   <option value="NORMAL">NORMAL</option>
                   <option value="URGENT">URGENT</option>
                 </select>
               </div>
             </div>
           </Sec>
+
           <JobFields
-            job={null}
+            job={restored}
             suggestions={suggestions}
             prontoValue={prontoAddr}
             prontoHint={prontoAuto}
@@ -8997,7 +9204,7 @@ const customerSuggestions = photographers.map((p) => p.name);
               boxShadow: "0 4px 24px rgba(245,166,35,.2)",
             }}
           >
-            {busy ? "CREATING JOB…" : "CREATE JOB CARD"}
+            {busy ? "CREATING JOB CARD…" : "CREATE JOB CARD"}
           </button>
         </form>
 
@@ -9722,6 +9929,13 @@ const customerSuggestions = photographers.map((p) => p.name);
             loadKnownPayments();
           }}
           addToast={add}
+        />
+      )}
+      {draftPrompt && (
+        <DraftRestoreModal
+          draft={draftPrompt}
+          onRestore={handleRestoreDraft}
+          onDiscard={handleDiscardDraft}
         />
       )}
       {!IS_SUPERVISOR && <ChatWidget myDept="ENTRY" addToast={add} />}
